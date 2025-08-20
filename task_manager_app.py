@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
-精简版任务管理MCP应用
+精简版任务管理MCP应用 - SSE 版本
+专门用于 mcp-proxy 配置，同时包含Web界面
 """
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Form
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
@@ -43,10 +47,75 @@ class TaskUpdate(BaseModel):
     priority: Optional[TaskPriority] = None
 
 # FastAPI应用
-app = FastAPI(title="Minimal Task Manager MCP")
+app = FastAPI(title="Minimal Task Manager MCP - SSE")
+
+# 挂载静态文件和模板
+try:
+    app.mount("/static", StaticFiles(directory="static"), name="static")
+except RuntimeError:
+    pass  # static 目录可能不存在
+templates = Jinja2Templates(directory="templates")
 
 # 内存存储
 tasks: dict[str, Task] = {}
+
+# 添加一些示例数据
+sample_tasks = [
+    Task(
+        id="demo1",
+        title="学习 MCP 协议",
+        description="了解 Model Context Protocol 的基本概念",
+        status=TaskStatus.IN_PROGRESS,
+        created_at=datetime.now(),
+        updated_at=datetime.now()
+    ),
+    Task(
+        id="demo2",
+        title="配置 Cursor MCP",
+        description="在 Cursor 中配置任务管理器 MCP 服务",
+        status=TaskStatus.PENDING,
+        created_at=datetime.now(),
+        updated_at=datetime.now()
+    )
+]
+
+for task in sample_tasks:
+    tasks[task.id] = task
+
+# Web 路由
+@app.get("/", response_class=HTMLResponse)
+async def home(request: Request):
+    """首页显示所有任务"""
+    return templates.TemplateResponse("index.html", {
+        "request": request, 
+        "tasks": list(tasks.values())
+    })
+
+@app.post("/tasks/create", response_class=HTMLResponse)
+async def create_task_form(
+    request: Request,
+    title: str = Form(...),
+    description: str = Form(""),
+    priority: str = Form("medium")
+):
+    """从Web表单创建任务"""
+    task_id = str(uuid.uuid4())[:8]
+    now = datetime.now()
+    
+    task = Task(
+        id=task_id,
+        title=title,
+        description=description if description else None,
+        priority=TaskPriority(priority),
+        created_at=now,
+        updated_at=now
+    )
+    
+    tasks[task_id] = task
+    return templates.TemplateResponse("index.html", {
+        "request": request, 
+        "tasks": list(tasks.values())
+    })
 
 # API端点 (自动暴露为MCP工具)
 @app.get("/api/tasks", response_model=List[Task], operation_id="list_tasks")
@@ -65,7 +134,7 @@ async def list_tasks(
 @app.post("/api/tasks", response_model=Task, operation_id="create_task")
 async def create_task(task_data: TaskCreate):
     """创建任务"""
-    task_id = str(uuid.uuid4())
+    task_id = str(uuid.uuid4())[:8]  # 使用短ID便于查看
     now = datetime.now()
     
     task = Task(
@@ -111,10 +180,10 @@ async def delete_task(task_id: str):
     del tasks[task_id]
     return {"message": "Task deleted"}
 
-# MCP集成
+# MCP集成 - SSE 版本
 mcp = FastApiMCP(app)
-mcp.mount_http()
+mcp.mount_sse(mount_path="/mcp")  # 挂载到 /mcp 而不是默认的 /sse
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8002)
+    uvicorn.run(app, host="0.0.0.0", port=8003)
